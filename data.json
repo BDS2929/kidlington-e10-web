@@ -1,6 +1,6 @@
 {
- "updated": "2026-12-12T14:00:00Z",
- "stationsRead": 5,
+ "updated": "2026-12-12T18:40:58Z",
+ "stationsRead": 0,
  "cheapest": {
   "price": 149.9,
   "stations": [
@@ -92,7 +92,8 @@
  ],
  "uk": {
   "2026-11-30": 157.47,
-  "2026-12-09": 151.9
+  "2026-12-09": 151.9,
+  "2026-12-12": 150.5
  },
  "brent": {
   "now": 47.93,
@@ -104,13 +105,20 @@
  },
  "forecast": {
   "equilibrium": 153.29,
-  "uk1": 148.06,
-  "uk2": 145.44,
-  "d1": -3.84,
-  "d2": -6.46,
-  "ukNow": 151.9,
-  "ukDate": "2026-12-09",
+  "uk1": 145.7,
+  "uk2": 142.43,
+  "d1": -4.8,
+  "d2": -8.07,
+  "ukNow": 150.5,
+  "ukDate": "2026-12-12",
   "momentumKnown": true
  },
- "errors": []
+ "errors": [
+  "BP Yarnton: HTTP Error 403: Forbidden",
+  "Shell Yarnton: HTTP Error 403: Forbidden",
+  "Sainsbury's Kidlington: HTTP Error 403: Forbidden",
+  "BP Woodstock Rd: HTTP Error 403: Forbidden",
+  "Welcome Break Peartree: HTTP Error 403: Forbidden",
+  "Brent: HTTP Error 429: Too Many Requests, kept last values"
+ ]
 }
