@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-12T18:44:50Z",
+ "updated": "2026-12-12T18:46:52Z",
  "stationsRead": 5,
  "cheapest": {
   "price": 149.9,
@@ -107,10 +107,10 @@
  },
  "forecast": {
   "equilibrium": 153.13,
-  "uk1": 145.7,
-  "uk2": 142.44,
-  "d1": -4.8,
-  "d2": -8.06,
+  "uk1": 147.75,
+  "uk2": 145.88,
+  "d1": -2.75,
+  "d2": -4.62,
   "ukNow": 150.5,
   "ukDate": "2026-12-12",
   "momentumKnown": true
