@@ -43,7 +43,7 @@ DATE_PRICE = re.compile(r"(\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sept?|Oct|
 
 def get(url):
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "en-GB,en;q=0.9"})
-    with urllib.request.urlopen(req, timeout=25) as r:
+    with urllib.request.urlopen(req, timeout=40) as r:
         return r.read().decode("utf-8", "replace")
 
 
@@ -100,21 +100,59 @@ def debug(label, page):
 
 
 def fpe_station(page):
-    """Current E10 price and the date it was reported, from a fuel-prices.eu station page."""
+    """Current E10 price and the date it was reported, from a fuel-prices.eu station page.
+    The station's own price follows "Unleaded Petrol (E10)"; earlier "UK avg E10" banners are brand averages."""
     t = text(page)
-    m = re.search(r"E10\b[^0-9]{0,80}?(\d{3}\.\d)\s*p", t)
+    m = re.search(r"Unleaded Petrol \(E10\)\s*E10\s*(\d{3}\.\d)\s*p", t, re.I)
     if not m:
         return None
     price = float(m.group(1))
     if not 90 <= price <= 260:
         return None
     d = None
-    for pat in (r'"dateModified"\s*:\s*"([^"]+)"', r'datetime="([^"]+)"', r'"updated(?:At|_at)?"\s*:\s*"([^"]+)"'):
+    for pat in (r'"dateModified"\s*:\s*"([^"]+)"', r'class="[^"]*fp-ago[^"]*"\s+datetime="([^"]+)"', r'property="og:updated_time"\s+content="([^"]+)"'):
         mm = re.search(pat, page)
         if mm and ISO.match(mm.group(1)):
             d = mm.group(1)[:10]
             break
     return (d, price)
+
+
+EIA_URL = "https://www.eia.gov/dnav/pet/hist/LeafHandler.ashx?n=PET&s=RBRTE&f=D"
+ECB_URL = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist-90d.xml"
+
+
+def eia_brent(page):
+    """Daily Brent spot ($/bbl) from the EIA history table: one row per week, Monday to Friday."""
+    out = {}
+    for row in re.findall(r"(?is)<tr[^>]*>(.*?)</tr>", page):
+        cells = [re.sub(r"(?s)<[^>]+>|&nbsp;", " ", c).strip() for c in re.findall(r"(?is)<td[^>]*>(.*?)</td>", row)]
+        if len(cells) < 6:
+            continue
+        m = re.match(r"(\d{4})\s+([A-Z][a-z]{2})-\s*(\d{1,2})\s+to", cells[0])
+        if not m:
+            continue
+        try:
+            monday = parse_date(f"{m.group(3)} {m.group(2)} {m.group(1)}")
+        except ValueError:
+            continue
+        for i, c in enumerate(cells[1:6]):
+            try:
+                out[monday + dt.timedelta(days=i)] = float(c.replace(",", ""))
+            except ValueError:
+                pass
+    return out
+
+
+def ecb_gbpusd(xml):
+    """GBP/USD from ECB euro reference rates (USD per EUR divided by GBP per EUR)."""
+    out = {}
+    for day, body in re.findall(r'<Cube time="(\d{4}-\d\d-\d\d)">(.*?)</Cube>\s*(?=<Cube time|</Cube>)', xml, re.S):
+        usd = re.search(r'currency="USD" rate="([\d.]+)"', body)
+        gbp = re.search(r'currency="GBP" rate="([\d.]+)"', body)
+        if usd and gbp:
+            out[dt.date.fromisoformat(day)] = float(usd.group(1)) / float(gbp.group(1))
+    return out
 
 
 def fred_series(raw):
@@ -244,11 +282,24 @@ def main():
     since = (today - dt.timedelta(days=100)).isoformat()
     b = None
     try:
-        b = brent_inputs(fred_series(get(FRED.format("DCOILBRENTEU", since))), fred_series(get(FRED.format("DEXUSUK", since))))
+        eia_page, ecb_xml = get(EIA_URL), get(ECB_URL)
+        if DEBUG:
+            rows = [r for r in re.findall(r"(?is)<tr[^>]*>(.*?)</tr>", eia_page) if re.search(r"\d{4}\s+[A-Z][a-z]{2}-", r)]
+            print("EIA rows:", len(rows), "| last row:", re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", rows[-1]))[:200] if rows else "none")
+        brent_usd, fx = eia_brent(eia_page), ecb_gbpusd(ecb_xml)
+        print(f"EIA days {len(brent_usd)} (last {max(brent_usd) if brent_usd else None}), ECB days {len(fx)}")
+        b = brent_inputs(brent_usd, fx) if brent_usd and fx else None
         if b:
-            b["source"] = "FRED (US Energy Information Administration Brent spot)"
+            b["source"] = "US EIA Brent spot, ECB exchange rates"
     except Exception as e:
-        print(f"FRED: {e}")
+        print(f"EIA/ECB: {e}")
+    if not b:
+        try:
+            b = brent_inputs(fred_series(get(FRED.format("DCOILBRENTEU", since))), fred_series(get(FRED.format("DEXUSUK", since))))
+            if b:
+                b["source"] = "FRED (US EIA Brent spot)"
+        except Exception as e:
+            print(f"FRED: {e}")
     if not b:
         try:
             b = brent_inputs(yahoo_closes(get(YAHOO.format("BZ%3DF"))), yahoo_closes(get(YAHOO.format("GBPUSD%3DX"))))
