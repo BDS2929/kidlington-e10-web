@@ -1,11 +1,10 @@
 {
- "updated": "2026-12-12T18:40:58Z",
- "stationsRead": 0,
+ "updated": "2026-12-12T18:43:18Z",
+ "stationsRead": 5,
  "cheapest": {
-  "price": 149.9,
+  "price": 148.6,
   "stations": [
-   "BP Yarnton",
-   "Shell Yarnton"
+   "Sainsbury's Kidlington"
   ]
  },
  "stations": [
@@ -40,7 +39,7 @@
     "2026-12-01": 153.9,
     "2026-12-04": 151.9,
     "2026-12-08": 150.9,
-    "2026-12-11": 149.9
+    "2026-12-11": 151.4
    }
   },
   {
@@ -57,7 +56,8 @@
     "2026-11-27": 156.9,
     "2026-12-03": 154.9,
     "2026-12-05": 153.9,
-    "2026-12-10": 151.9
+    "2026-12-10": 151.9,
+    "2026-12-12": 148.6
    }
   },
   {
@@ -73,7 +73,8 @@
     "2026-11-27": 158.9,
     "2026-12-03": 156.9,
     "2026-12-05": 155.9,
-    "2026-12-10": 153.9
+    "2026-12-10": 153.9,
+    "2026-12-12": 152.4
    }
   },
   {
@@ -86,7 +87,7 @@
     "2026-11-13": 169.9,
     "2026-11-24": 162.9,
     "2026-11-27": 159.9,
-    "2026-12-03": 156.9
+    "2026-12-03": 171.4
    }
   }
  ],
@@ -114,11 +115,6 @@
   "momentumKnown": true
  },
  "errors": [
-  "BP Yarnton: HTTP Error 403: Forbidden",
-  "Shell Yarnton: HTTP Error 403: Forbidden",
-  "Sainsbury's Kidlington: HTTP Error 403: Forbidden",
-  "BP Woodstock Rd: HTTP Error 403: Forbidden",
-  "Welcome Break Peartree: HTTP Error 403: Forbidden",
-  "Brent: HTTP Error 429: Too Many Requests, kept last values"
+  "Brent: no source answered, kept last values"
  ]
 }
