@@ -20,6 +20,16 @@ STATIONS = [
     ("Welcome Break Peartree", "OX2 8JZ", "Peartree services, Oxford", "https://www.fuel-finder.uk/station/14757/welcome-break-oxford-peartree-ox2-8jz/"),
 ]
 UK_URL = "https://www.fuel-prices.eu/United-Kingdom/"
+# fuel-prices.eu station pages: these accept requests from GitHub's servers (fuel-finder.uk does not).
+FPE = {
+    "OX5 1PT": "https://www.fuel-prices.eu/live/uk/station/bp-yarnton-kidlington-20003482",
+    "OX5 1PL": "https://www.fuel-prices.eu/live/uk/station/shell-kidlington-20007299",
+    "OX5 2PE": "https://www.fuel-prices.eu/live/uk/station/sainsburys-kidlington-20001321",
+    "OX2 8AL": "https://www.fuel-prices.eu/live/uk/station/bp-oxford-20003481",
+    "OX2 8JZ": "https://www.fuel-prices.eu/live/uk/station/welcome-break-oxford-20001294",
+}
+FRED = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={}&cosd={}"
+DEBUG = os.environ.get("DEBUG_SOURCES") == "1"
 YAHOO = "https://query1.finance.yahoo.com/v8/finance/chart/{}?range=3mo&interval=1d"
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"
 
@@ -70,6 +80,52 @@ def station_history(page):
         p = float(m.group(2))
         if 90 <= p <= 260:
             out.setdefault(parse_date(m.group(1)).isoformat(), p)
+    return out
+
+
+ISO = re.compile(r"(20\d\d-\d\d-\d\d)T\d\d:\d\d(?::\d\d)?(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)?")
+
+
+def debug(label, page):
+    if not DEBUG:
+        return
+    t = text(page)
+    print(f"--- {label}: {len(page)} bytes")
+    for m in list(re.finditer(r"E10", t))[:4]:
+        print("  E10 ctx:", t[max(0, m.start() - 60): m.start() + 140])
+    for m in list(ISO.finditer(page))[:6]:
+        print("  ISO ctx:", page[max(0, m.start() - 80): m.end() + 10].replace("\n", " "))
+    for m in list(re.finditer(r"Updated", t))[:3]:
+        print("  Updated ctx:", t[max(0, m.start() - 40): m.start() + 80])
+
+
+def fpe_station(page):
+    """Current E10 price and the date it was reported, from a fuel-prices.eu station page."""
+    t = text(page)
+    m = re.search(r"E10\b[^0-9]{0,80}?(\d{3}\.\d)\s*p", t)
+    if not m:
+        return None
+    price = float(m.group(1))
+    if not 90 <= price <= 260:
+        return None
+    d = None
+    for pat in (r'"dateModified"\s*:\s*"([^"]+)"', r'datetime="([^"]+)"', r'"updated(?:At|_at)?"\s*:\s*"([^"]+)"'):
+        mm = re.search(pat, page)
+        if mm and ISO.match(mm.group(1)):
+            d = mm.group(1)[:10]
+            break
+    return (d, price)
+
+
+def fred_series(raw):
+    out = {}
+    for line in raw.strip().splitlines()[1:]:
+        parts = line.split(",")
+        if len(parts) == 2 and parts[1] not in ("", "."):
+            try:
+                out[dt.date.fromisoformat(parts[0])] = float(parts[1])
+            except ValueError:
+                pass
     return out
 
 
@@ -144,15 +200,30 @@ def main():
     stations = []
     for name, pc, place, url in STATIONS:
         hist = dict(old_st.get(pc, {}).get("history", {}))
+        got = False
         try:
             fresh = station_history(get(url))
             if fresh:
                 hist.update(fresh)
-                read += 1
-            else:
-                errors.append(f"{name}: no E10 price found on its page")
-        except Exception as e:  # keep the last known prices
-            errors.append(f"{name}: {e}")
+                got = True
+        except Exception as e:
+            print(f"{name}: fuel-finder.uk {e}")
+        if not got:
+            try:
+                page = get(FPE[pc])
+                debug(name, page)
+                cur = fpe_station(page)
+                if cur:
+                    day, price = cur[0] or today.isoformat(), cur[1]
+                    last = hist[max(hist)] if hist else None
+                    if last is None or abs(last - price) >= 0.05:
+                        hist[max(day, max(hist)) if hist else day] = price
+                    got = True
+                else:
+                    errors.append(f"{name}: no E10 price found")
+            except Exception as e:
+                errors.append(f"{name}: {e}")
+        read += 1 if got else 0
         hist = {d: p for d, p in sorted(hist.items()) if d >= cutoff}
         stations.append({"name": name, "postcode": pc, "place": place, "url": url,
                          "maps": "https://www.google.com/maps/search/?api=1&query=" + urllib.request.quote(f"{name} {pc}"),
@@ -170,14 +241,23 @@ def main():
     uk = {d: p for d, p in sorted(uk.items()) if d >= cutoff}
 
     brent = old.get("brent")
+    since = (today - dt.timedelta(days=100)).isoformat()
+    b = None
     try:
-        b = brent_inputs(yahoo_closes(get(YAHOO.format("BZ%3DF"))), yahoo_closes(get(YAHOO.format("GBPUSD%3DX"))))
+        b = brent_inputs(fred_series(get(FRED.format("DCOILBRENTEU", since))), fred_series(get(FRED.format("DEXUSUK", since))))
         if b:
-            brent = b
-        else:
-            errors.append("Brent: too little data, kept last values")
+            b["source"] = "FRED (US Energy Information Administration Brent spot)"
     except Exception as e:
-        errors.append(f"Brent: {e}, kept last values")
+        print(f"FRED: {e}")
+    if not b:
+        try:
+            b = brent_inputs(yahoo_closes(get(YAHOO.format("BZ%3DF"))), yahoo_closes(get(YAHOO.format("GBPUSD%3DX"))))
+        except Exception as e:
+            print(f"Yahoo: {e}")
+    if b:
+        brent = b
+    else:
+        errors.append("Brent: no source answered, kept last values")
 
     fc = {}
     if uk and brent:

@@ -30,6 +30,8 @@ jobs:
           python-version: '3.12'
 
       - name: Fetch the latest prices
+        env:
+          DEBUG_SOURCES: '1'
         run: python scripts/update.py
 
       - name: Save the prices to the repository
