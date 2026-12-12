@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""Fetches E10 prices for the five stations near Kidlington, the UK average and Brent crude,
+runs the forecast model and writes data.json for the web page. Standard library only."""
+import datetime as dt
+import html as htmllib
+import json
+import os
+import re
+import sys
+import urllib.request
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA = os.path.join(ROOT, "data.json")
+
+STATIONS = [
+    ("BP Yarnton", "OX5 1PT", "Woodstock Road, Yarnton", "https://www.fuel-finder.uk/station/19376/bp-ox5-1pt/"),
+    ("Shell Yarnton", "OX5 1PL", "Woodstock Road, Yarnton", "https://www.fuel-finder.uk/station/11513/shell-ox5-1pl/"),
+    ("Sainsbury's Kidlington", "OX5 2PE", "Oxford Road, Kidlington", "https://www.fuel-finder.uk/station/17739/sainsburys-ox5-2pe/"),
+    ("BP Woodstock Rd", "OX2 8AL", "A40 Woodstock Road, Oxford", "https://www.fuel-finder.uk/station/11512/bp-ox2-8al/"),
+    ("Welcome Break Peartree", "OX2 8JZ", "Peartree services, Oxford", "https://www.fuel-finder.uk/station/14757/welcome-break-oxford-peartree-ox2-8jz/"),
+]
+UK_URL = "https://www.fuel-prices.eu/United-Kingdom/"
+YAHOO = "https://query1.finance.yahoo.com/v8/finance/chart/{}?range=3mo&interval=1d"
+UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"
+
+# Model fitted on DESNZ weekly UK unleaded prices (Jan 2024 - Nov 2026) vs Brent in pence per litre.
+A, B, C, RHO, GAMMA, DELTA = 21.03, 1.1645, 0.0039, 0.703, -0.0133, 0.0824
+DUTY, DUTY_2027, DUTY_RISE = 52.95, 60.59, dt.date(2027, 7, 1)
+LITRES_PER_BARREL = 158.987
+MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+DATE_PRICE = re.compile(r"(\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)[a-z]* 20\d\d)\s*\|?\s*(\d{2,3}\.\d)\s*p")
+
+
+def get(url):
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "en-GB,en;q=0.9"})
+    with urllib.request.urlopen(req, timeout=25) as r:
+        return r.read().decode("utf-8", "replace")
+
+
+def text(page):
+    s = re.sub(r"(?is)<(script|style|noscript)[^>]*>.*?</\1>", " ", page)
+    s = re.sub(r"(?s)<[^>]+>", " ", s)
+    return re.sub(r"\s+", " ", htmllib.unescape(s)).strip()
+
+
+def parse_date(s):
+    d, m, y = s.split()
+    for i, name in enumerate(MONTHS):
+        if m.lower().startswith(name):
+            return dt.date(int(y), i + 1, int(d))
+    raise ValueError(s)
+
+
+def station_history(page):
+    t = text(page)
+    start = -1
+    for key in ("Unleaded petrol (E10) price", "Unleaded petrol (E10)"):
+        start = t.find(key)
+        if start >= 0:
+            break
+    start = max(start, 0)
+    end = len(t)
+    for stop in ("Diesel (B7) price", "Premium petrol (E5) price", "Premium diesel price", "Nearby stations",
+                 "Fuel prices in the wider area"):
+        i = t.find(stop, start + 30)
+        if 0 < i < end:
+            end = i
+    out = {}
+    for m in DATE_PRICE.finditer(t[start:end]):
+        p = float(m.group(2))
+        if 90 <= p <= 260:
+            out.setdefault(parse_date(m.group(1)).isoformat(), p)
+    return out
+
+
+def uk_average(page):
+    m = re.search(r"Live average on (\d{1,2} [A-Z][a-z]{2,8} 20\d\d)\s*:?\s*petrol (\d{2,3}\.\d)\s*p", text(page))
+    return (parse_date(m.group(1)).isoformat(), float(m.group(2))) if m else None
+
+
+def yahoo_closes(raw):
+    r = json.loads(raw)["chart"]["result"][0]
+    closes = r["indicators"]["quote"][0]["close"]
+    out = {}
+    for ts, c in zip(r["timestamp"], closes):
+        if c is not None:
+            out[dt.datetime.fromtimestamp(ts, dt.timezone.utc).date()] = float(c)
+    return out
+
+
+def brent_inputs(brent, fx):
+    fx_days = sorted(fx)
+    ppl = {}
+    for d, usd in brent.items():
+        rate = None
+        for f in fx_days:
+            if f <= d:
+                rate = fx[f]
+        rate = rate or fx[fx_days[0]]
+        ppl[d] = usd / rate / LITRES_PER_BARREL * 100
+    last = max(ppl)
+
+    def mean(a, b):
+        v = [p for d, p in ppl.items() if last - dt.timedelta(days=a) < d <= last - dt.timedelta(days=b)]
+        return sum(v) / len(v) if v else None
+
+    now, prev, bar = mean(7, 0), mean(14, 7), mean(28, 0)
+    if None in (now, prev, bar):
+        return None
+    usd5 = [brent[d] for d in sorted(brent)[-5:]]
+    return {"now": round(now, 3), "prev": round(prev, 3), "bar": round(bar, 3), "usd": round(sum(usd5) / len(usd5), 2),
+            "asOf": last.isoformat(), "source": "Yahoo Finance"}
+
+
+def forecast(uk_now, uk_wk, b, today):
+    ex = lambda p: p / 1.2 - DUTY
+    pump = lambda x: 1.2 * (DUTY + x)
+    step = lambda d: 0 if d < DUTY_RISE else 1.2 * (DUTY_2027 - DUTY)
+    x_now, x_wk, x_eq = ex(uk_now), ex(uk_wk), A + B * b["bar"]
+    x1 = x_now + C + RHO * (x_now - x_wk) + GAMMA * (x_now - x_eq) + DELTA * (b["now"] - b["prev"])
+    x2 = x1 + C + RHO * (x1 - x_now) + GAMMA * (x1 - x_eq)
+    uk1 = pump(x1) + step(today + dt.timedelta(days=7))
+    uk2 = pump(x2) + step(today + dt.timedelta(days=14))
+    return {"equilibrium": round(pump(x_eq), 2), "uk1": round(uk1, 2), "uk2": round(uk2, 2),
+            "d1": round(uk1 - uk_now, 2), "d2": round(uk2 - uk_now, 2)}
+
+
+def week_before(uk, day):
+    best, gap = None, 99
+    for d, p in uk.items():
+        days = (day - dt.date.fromisoformat(d)).days
+        if 5 <= days <= 14 and abs(days - 7) < gap:
+            best, gap = (d, p), abs(days - 7)
+    return best
+
+
+def main():
+    old = json.load(open(DATA)) if os.path.exists(DATA) else {}
+    old_st = {s["postcode"]: s for s in old.get("stations", [])}
+    errors, read = [], 0
+    today = dt.datetime.now(dt.timezone.utc).date()
+    cutoff = (today - dt.timedelta(days=180)).isoformat()
+
+    stations = []
+    for name, pc, place, url in STATIONS:
+        hist = dict(old_st.get(pc, {}).get("history", {}))
+        try:
+            fresh = station_history(get(url))
+            if fresh:
+                hist.update(fresh)
+                read += 1
+            else:
+                errors.append(f"{name}: no E10 price found on its page")
+        except Exception as e:  # keep the last known prices
+            errors.append(f"{name}: {e}")
+        hist = {d: p for d, p in sorted(hist.items()) if d >= cutoff}
+        stations.append({"name": name, "postcode": pc, "place": place, "url": url,
+                         "maps": "https://www.google.com/maps/search/?api=1&query=" + urllib.request.quote(f"{name} {pc}"),
+                         "history": hist})
+
+    uk = dict(old.get("uk", {}))
+    try:
+        got = uk_average(get(UK_URL))
+        if got:
+            uk[got[0]] = got[1]
+        else:
+            errors.append("UK average: not found on page")
+    except Exception as e:
+        errors.append(f"UK average: {e}")
+    uk = {d: p for d, p in sorted(uk.items()) if d >= cutoff}
+
+    brent = old.get("brent")
+    try:
+        b = brent_inputs(yahoo_closes(get(YAHOO.format("BZ%3DF"))), yahoo_closes(get(YAHOO.format("GBPUSD%3DX"))))
+        if b:
+            brent = b
+        else:
+            errors.append("Brent: too little data, kept last values")
+    except Exception as e:
+        errors.append(f"Brent: {e}, kept last values")
+
+    fc = {}
+    if uk and brent:
+        last_d = max(uk)
+        wk = week_before(uk, dt.date.fromisoformat(last_d))
+        fc = forecast(uk[last_d], wk[1] if wk else uk[last_d], brent, today)
+        fc.update({"ukNow": uk[last_d], "ukDate": last_d, "momentumKnown": wk is not None})
+
+    latest = [(s["name"], s["history"][max(s["history"])]) for s in stations if s["history"]]
+    low = min(p for _, p in latest) if latest else None
+    data = {
+        "updated": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+        "stationsRead": read,
+        "cheapest": {"price": low, "stations": [n for n, p in latest if low is not None and abs(p - low) < 0.05]},
+        "stations": stations, "uk": uk, "brent": brent, "forecast": fc, "errors": errors,
+    }
+    with open(DATA, "w") as f:
+        json.dump(data, f, indent=1)
+    print(f"read {read}/5 stations, cheapest {low}, errors: {errors}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
