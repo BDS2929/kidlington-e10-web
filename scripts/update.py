@@ -206,12 +206,12 @@ def brent_inputs(brent, fx):
             "asOf": last.isoformat(), "source": "Yahoo Finance"}
 
 
-def forecast(uk_now, uk_wk, b, today):
+def forecast(uk_now, uk_wk, b, today, gap_days=7):
     ex = lambda p: p / 1.2 - DUTY
     pump = lambda x: 1.2 * (DUTY + x)
     step = lambda d: 0 if d < DUTY_RISE else 1.2 * (DUTY_2027 - DUTY)
     x_now, x_wk, x_eq = ex(uk_now), ex(uk_wk), A + B * b["bar"]
-    x1 = x_now + C + RHO * (x_now - x_wk) + GAMMA * (x_now - x_eq) + DELTA * (b["now"] - b["prev"])
+    x1 = x_now + C + RHO * (x_now - x_wk) * 7 / gap_days + GAMMA * (x_now - x_eq) + DELTA * (b["now"] - b["prev"])
     x2 = x1 + C + RHO * (x1 - x_now) + GAMMA * (x1 - x_eq)
     uk1 = pump(x1) + step(today + dt.timedelta(days=7))
     uk2 = pump(x2) + step(today + dt.timedelta(days=14))
@@ -314,7 +314,8 @@ def main():
     if uk and brent:
         last_d = max(uk)
         wk = week_before(uk, dt.date.fromisoformat(last_d))
-        fc = forecast(uk[last_d], wk[1] if wk else uk[last_d], brent, today)
+        gap = (dt.date.fromisoformat(last_d) - dt.date.fromisoformat(wk[0])).days if wk else 7
+        fc = forecast(uk[last_d], wk[1] if wk else uk[last_d], brent, today, gap)
         fc.update({"ukNow": uk[last_d], "ukDate": last_d, "momentumKnown": wk is not None})
 
     latest = [(s["name"], s["history"][max(s["history"])]) for s in stations if s["history"]]
