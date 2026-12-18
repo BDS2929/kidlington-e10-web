@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-18T18:54:56Z",
+ "updated": "2026-12-18T21:43:53Z",
  "stationsRead": 5,
  "cheapest": {
   "price": 148.9,
@@ -123,6 +123,7 @@
   "momentumKnown": true
  },
  "errors": [
-  "UK average: not found on page"
+  "UK average: not found on page",
+  "Brent: no source answered, kept last values"
  ]
 }
