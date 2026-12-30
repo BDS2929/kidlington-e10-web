@@ -1,6 +1,6 @@
 {
- "updated": "2026-12-30T18:58:05Z",
- "stationsRead": 5,
+ "updated": "2026-12-30T21:48:46Z",
+ "stationsRead": 0,
  "cheapest": {
   "price": 146.9,
   "stations": [
@@ -130,6 +130,11 @@
   "momentumKnown": true
  },
  "errors": [
+  "BP Yarnton: no E10 price found",
+  "Shell Yarnton: no E10 price found",
+  "Sainsbury's Kidlington: no E10 price found",
+  "BP Woodstock Rd: no E10 price found",
+  "Welcome Break Peartree: no E10 price found",
   "UK average: not found on page",
   "Brent: no source answered, kept last values"
  ]
