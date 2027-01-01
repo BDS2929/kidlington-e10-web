@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetches E10 prices for the five stations near Kidlington, the UK average and Brent crude,
+"""Fetches E10 prices for the five stations near Kidlington, and Brent crude,
 runs the forecast model and writes data.json for the web page. Standard library only."""
 import datetime as dt
 import html as htmllib
@@ -19,7 +19,6 @@ STATIONS = [
     ("BP Woodstock Rd", "OX2 8AL", "A40 Woodstock Road, Oxford", "https://www.fuel-finder.uk/station/11512/bp-ox2-8al/"),
     ("Welcome Break Peartree", "OX2 8JZ", "Peartree services, Oxford", "https://www.fuel-finder.uk/station/14757/welcome-break-oxford-peartree-ox2-8jz/"),
 ]
-UK_URL = "https://www.fuel-prices.eu/United-Kingdom/"
 # fuel-prices.eu station pages: these accept requests from GitHub's servers (fuel-finder.uk does not).
 FPE = {
     "OX5 1PT": "https://www.fuel-prices.eu/live/uk/station/bp-yarnton-kidlington-20003482",
@@ -28,13 +27,14 @@ FPE = {
     "OX2 8AL": "https://www.fuel-prices.eu/live/uk/station/bp-oxford-20003481",
     "OX2 8JZ": "https://www.fuel-prices.eu/live/uk/station/welcome-break-oxford-20001294",
 }
-FRED = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={}&cosd={}"
 DEBUG = os.environ.get("DEBUG_SOURCES") == "1"
-YAHOO = "https://query1.finance.yahoo.com/v8/finance/chart/{}?range=3mo&interval=1d"
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"
 
-# Model fitted on DESNZ weekly UK unleaded prices (Jan 2024 - Nov 2026) vs Brent in pence per litre.
-A, B, C, RHO, GAMMA, DELTA = 21.03, 1.1645, 0.0039, 0.703, -0.0133, 0.0824
+# Crude-only forecast: pump change = K x (Brent last 7 days minus Brent in the 4 weeks before), in pence per litre.
+# Fitted on DESNZ weekly UK unleaded prices, Jan 2024 - Nov 2026. Average error over the last 40 weeks: 1.4p and 3.1p.
+K1, K2 = 0.297, 0.513
+MAX_CRUDE_AGE_DAYS = 12
+BRENT_CSV = "https://raw.githubusercontent.com/datasets/oil-prices/main/data/brent-daily.csv"
 DUTY, DUTY_2027, DUTY_RISE = 52.95, 60.59, dt.date(2027, 7, 1)
 LITRES_PER_BARREL = 158.987
 MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
@@ -103,7 +103,7 @@ def fpe_station(page):
     """Current E10 price and the date it was reported, from a fuel-prices.eu station page.
     The station's own price follows "Unleaded Petrol (E10)"; earlier "UK avg E10" banners are brand averages."""
     t = text(page)
-    m = re.search(r"Unleaded Petrol \(E10\)\s*E10\s*(\d{3}\.\d)\s*p", t, re.I)
+    m = re.search(r"Unleaded Petrol \(E10\)\s+(?:[A-Za-z0-9]+\s+){0,2}?(\d{3}\.\d)\s*p", t, re.I)
     if not m:
         return None
     price = float(m.group(1))
@@ -155,33 +155,6 @@ def ecb_gbpusd(xml):
     return out
 
 
-def fred_series(raw):
-    out = {}
-    for line in raw.strip().splitlines()[1:]:
-        parts = line.split(",")
-        if len(parts) == 2 and parts[1] not in ("", "."):
-            try:
-                out[dt.date.fromisoformat(parts[0])] = float(parts[1])
-            except ValueError:
-                pass
-    return out
-
-
-def uk_average(page):
-    m = re.search(r"Live average on (\d{1,2} [A-Z][a-z]{2,8} 20\d\d)\s*:?\s*petrol (\d{2,3}\.\d)\s*p", text(page))
-    return (parse_date(m.group(1)).isoformat(), float(m.group(2))) if m else None
-
-
-def yahoo_closes(raw):
-    r = json.loads(raw)["chart"]["result"][0]
-    closes = r["indicators"]["quote"][0]["close"]
-    out = {}
-    for ts, c in zip(r["timestamp"], closes):
-        if c is not None:
-            out[dt.datetime.fromtimestamp(ts, dt.timezone.utc).date()] = float(c)
-    return out
-
-
 def brent_inputs(brent, fx):
     fx_days = sorted(fx)
     ppl = {}
@@ -198,34 +171,33 @@ def brent_inputs(brent, fx):
         v = [p for d, p in ppl.items() if last - dt.timedelta(days=a) < d <= last - dt.timedelta(days=b)]
         return sum(v) / len(v) if v else None
 
-    now, prev, bar = mean(7, 0), mean(14, 7), mean(28, 0)
-    if None in (now, prev, bar):
+    now, base = mean(7, 0), mean(35, 7)
+    if now is None or base is None:
         return None
     usd5 = [brent[d] for d in sorted(brent)[-5:]]
-    return {"now": round(now, 3), "prev": round(prev, 3), "bar": round(bar, 3), "usd": round(sum(usd5) / len(usd5), 2),
-            "asOf": last.isoformat(), "source": "Yahoo Finance"}
+    return {"now": round(now, 3), "base": round(base, 3), "usd": round(sum(usd5) / len(usd5), 2), "asOf": last.isoformat()}
 
 
-def forecast(uk_now, uk_wk, b, today, gap_days=7):
-    ex = lambda p: p / 1.2 - DUTY
-    pump = lambda x: 1.2 * (DUTY + x)
-    step = lambda d: 0 if d < DUTY_RISE else 1.2 * (DUTY_2027 - DUTY)
-    x_now, x_wk, x_eq = ex(uk_now), ex(uk_wk), A + B * b["bar"]
-    x1 = x_now + C + RHO * (x_now - x_wk) * 7 / gap_days + GAMMA * (x_now - x_eq) + DELTA * (b["now"] - b["prev"])
-    x2 = x1 + C + RHO * (x1 - x_now) + GAMMA * (x1 - x_eq)
-    uk1 = pump(x1) + step(today + dt.timedelta(days=7))
-    uk2 = pump(x2) + step(today + dt.timedelta(days=14))
-    return {"equilibrium": round(pump(x_eq), 2), "uk1": round(uk1, 2), "uk2": round(uk2, 2),
-            "d1": round(uk1 - uk_now, 2), "d2": round(uk2 - uk_now, 2)}
+def brent_csv(raw):
+    out = {}
+    for line in raw.splitlines()[1:]:
+        day, _, price = line.strip().partition(",")
+        try:
+            out[dt.date.fromisoformat(day)] = float(price)
+        except ValueError:
+            pass
+    return dict(sorted(out.items())[-60:])
 
 
-def week_before(uk, day):
-    best, gap = None, 99
-    for d, p in uk.items():
-        days = (day - dt.date.fromisoformat(d)).days
-        if 5 <= days <= 14 and abs(days - 7) < gap:
-            best, gap = (d, p), abs(days - 7)
-    return best
+def forecast(b, today):
+    """Pump price change one and two weeks ahead from the crude trend. Empty if the crude data is too old."""
+    if not b or "base" not in b or (today - dt.date.fromisoformat(b["asOf"])).days > MAX_CRUDE_AGE_DAYS:
+        return {}
+    step = lambda n: 1.2 * (DUTY_2027 - DUTY) if today < DUTY_RISE <= today + dt.timedelta(days=n) else 0
+    move = b["now"] - b["base"]
+    d1, d2 = K1 * move + step(7), K2 * move + step(14)
+    return {"d1": round(d1, 2), "d2": round(d2, 2), "crudeChange": round(move, 2),
+            "trend": "fall" if d2 <= -1 else "rise" if d2 >= 1 else "steady", "dutyRise": step(14) > 0}
 
 
 def main():
@@ -267,64 +239,31 @@ def main():
                          "maps": "https://www.google.com/maps/search/?api=1&query=" + urllib.request.quote(f"{name} {pc}"),
                          "history": hist})
 
-    uk = dict(old.get("uk", {}))
-    try:
-        got = uk_average(get(UK_URL))
-        if got:
-            uk[got[0]] = got[1]
-        else:
-            errors.append("UK average: not found on page")
-    except Exception as e:
-        errors.append(f"UK average: {e}")
-    uk = {d: p for d, p in sorted(uk.items()) if d >= cutoff}
-
-    brent = old.get("brent")
-    since = (today - dt.timedelta(days=100)).isoformat()
-    b = None
-    try:
-        eia_page, ecb_xml = get(EIA_URL), get(ECB_URL)
-        if DEBUG:
-            rows = [r for r in re.findall(r"(?is)<tr[^>]*>(.*?)</tr>", eia_page) if re.search(r"\d{4}\s+[A-Z][a-z]{2}-", r)]
-            print("EIA rows:", len(rows), "| last row:", re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", rows[-1]))[:200] if rows else "none")
-        brent_usd, fx = eia_brent(eia_page), ecb_gbpusd(ecb_xml)
-        print(f"EIA days {len(brent_usd)} (last {max(brent_usd) if brent_usd else None}), ECB days {len(fx)}")
-        b = brent_inputs(brent_usd, fx) if brent_usd and fx else None
-        if b:
-            b["source"] = "US EIA Brent spot, ECB exchange rates"
-    except Exception as e:
-        print(f"EIA/ECB: {e}")
-    if not b:
+    brent, b = old.get("brent"), None
+    for label, url, parse in (("US EIA Brent spot price", BRENT_CSV, brent_csv), ("US EIA Brent spot price", EIA_URL, eia_brent)):
         try:
-            b = brent_inputs(fred_series(get(FRED.format("DCOILBRENTEU", since))), fred_series(get(FRED.format("DEXUSUK", since))))
+            b = brent_inputs(parse(get(url)), ecb_gbpusd(get(ECB_URL)))
             if b:
-                b["source"] = "FRED (US EIA Brent spot)"
+                b["source"] = label
+                break
         except Exception as e:
-            print(f"FRED: {e}")
-    if not b:
-        try:
-            b = brent_inputs(yahoo_closes(get(YAHOO.format("BZ%3DF"))), yahoo_closes(get(YAHOO.format("GBPUSD%3DX"))))
-        except Exception as e:
-            print(f"Yahoo: {e}")
+            print(f"Brent from {url}: {e}")
     if b:
         brent = b
     else:
-        errors.append("Brent: no source answered, kept last values")
-
-    fc = {}
-    if uk and brent:
-        last_d = max(uk)
-        wk = week_before(uk, dt.date.fromisoformat(last_d))
-        gap = (dt.date.fromisoformat(last_d) - dt.date.fromisoformat(wk[0])).days if wk else 7
-        fc = forecast(uk[last_d], wk[1] if wk else uk[last_d], brent, today, gap)
-        fc.update({"ukNow": uk[last_d], "ukDate": last_d, "momentumKnown": wk is not None})
+        errors.append("Crude price: no source answered")
+    fc = forecast(brent, today)
 
     latest = [(s["name"], s["history"][max(s["history"])]) for s in stations if s["history"]]
     low = min(p for _, p in latest) if latest else None
+    now_iso = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     data = {
-        "updated": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+        # Only counts as a check if most stations were really read; otherwise the page shows the older time and warns.
+        "updated": now_iso if read >= 3 or not old.get("updated") else old["updated"],
+        "attempted": now_iso,
         "stationsRead": read,
         "cheapest": {"price": low, "stations": [n for n, p in latest if low is not None and abs(p - low) < 0.05]},
-        "stations": stations, "uk": uk, "brent": brent, "forecast": fc, "errors": errors,
+        "stations": stations, "brent": brent, "forecast": fc, "errors": errors,
     }
     with open(DATA, "w") as f:
         json.dump(data, f, indent=1)

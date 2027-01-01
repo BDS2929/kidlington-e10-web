@@ -203,8 +203,8 @@ footer p+p{margin-top:8px}
   </section>
 
   <footer>
-    <p>Station prices come from fuel-finder.uk (UK government Fuel Finder data), the UK average from fuel-prices.eu, and Brent crude and the pound–dollar rate from Yahoo Finance. Prices are checked every three hours.</p>
-    <p>The forecast is a statistical model, not advice: check the pump before you fill up.</p>
+    <p>Station prices come from fuel-finder.uk and fuel-prices.eu, which use the UK government's Fuel Finder data. Crude oil prices are from the US Energy Information Administration and exchange rates from the European Central Bank. Prices are checked every three hours.</p>
+    <p>The forecast is an estimate, not advice: check the pump before you fill up.</p>
     <p id="errors"></p>
   </footer>
 </main>
@@ -398,11 +398,12 @@ footer p+p{margin-top:8px}
 
     var box = document.getElementById("fcText"); box.textContent = "";
     if (typeof fc.d1 === "number") {
-      var b = data.brent || {};
-      box.appendChild(el("p", null, "Brent crude is about $" + Math.round(b.usd) + " a barrel. At that level, UK pump prices usually settle around " + p1(fc.equilibrium) + "p. The UK average is " + p1(fc.ukNow) + "p" + (fc.momentumKnown ? (fc.d1 < 0 ? " and still falling" : " and rising") : "") + ", so the model expects about " + p1(fc.uk1) + "p next week and " + p1(fc.uk2) + "p in two weeks."));
-      box.appendChild(el("p", null, "Near Kidlington that means the cheapest E10 around " + p1(low + fc.d1) + "p next week and " + p1(low + fc.d2) + "p in two weeks." + (fc.ukNow < fc.equilibrium && fc.d1 < 0 ? " Prices are already below the crude-oil level, so the fall may stop sooner." : "")));
-      box.appendChild(el("p", "small", "The model was fitted on government weekly UK prices from 2024 to 2026. Tested on the last 40 weeks, it was off by 1.1p on average one week ahead and 2.8p two weeks ahead. Fuel duty is 52.95p a litre until 30 June 2027 and rises to 60.59p on 1 July 2027." + (fc.momentumKnown ? "" : " This week's forecast leaves out recent momentum because a week-old UK average isn't available yet.")));
-    } else box.appendChild(el("p", "lede", "The forecast isn't available right now."));
+      var b = data.brent || {}, mv = fc.crudeChange;
+      var dir = fc.trend === "fall" ? "likely to fall" : fc.trend === "rise" ? "likely to rise" : "likely to stay about the same";
+      box.appendChild(el("p", null, "Petrol prices are " + dir + ". Crude oil cost " + p1(Math.abs(mv)) + "p a litre " + (mv < 0 ? "less" : "more") + " in the latest week than in the four weeks before. It now averages about $" + Math.round(b.usd) + " a barrel."));
+      box.appendChild(el("p", null, "If pumps follow as they usually do, the cheapest E10 near Kidlington would be about " + p1(low + fc.d1) + "p next week and " + p1(low + fc.d2) + "p in two weeks." + (fc.dutyRise ? " That includes the fuel duty rise on 1 July 2027." : "")));
+      box.appendChild(el("p", "small", "This looks only at crude oil, using prices up to " + dlabel(dnum(b.asOf)) + ". Tested on 40 weeks of UK prices, it was off by 1.4p on average one week ahead and 3.1p two weeks ahead."));
+    } else box.appendChild(el("p", "lede", "There's no forecast right now because recent crude oil prices aren't available."));
 
     var errs = data.errors || [];
     document.getElementById("errors").textContent = errs.length ? "Last check: " + errs.join("; ") + "." : "";
