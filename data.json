@@ -1,6 +1,7 @@
 {
- "updated": "2027-01-01T21:43:48Z",
- "stationsRead": 0,
+ "updated": "2027-01-01T22:35:29Z",
+ "attempted": "2027-01-01T22:35:29Z",
+ "stationsRead": 5,
  "cheapest": {
   "price": 146.9,
   "stations": [
@@ -103,39 +104,19 @@
    }
   }
  ],
- "uk": {
-  "2026-11-30": 157.47,
-  "2026-12-09": 151.9,
-  "2026-12-12": 150.5,
-  "2026-12-13": 150.2,
-  "2026-12-14": 150.1,
-  "2026-12-15": 149.7
- },
  "brent": {
-  "now": 42.608,
-  "prev": 47.93,
-  "bar": 45.57,
-  "usd": 87.7,
-  "asOf": "2026-12-15",
-  "source": "US EIA Brent spot, ECB exchange rates"
+  "now": 44.061,
+  "base": 45.613,
+  "usd": 90.7,
+  "asOf": "2026-12-29",
+  "source": "US EIA Brent spot price"
  },
  "forecast": {
-  "equilibrium": 152.46,
-  "uk1": 147.41,
-  "uk2": 145.87,
-  "d1": -2.29,
-  "d2": -3.83,
-  "ukNow": 149.7,
-  "ukDate": "2026-12-15",
-  "momentumKnown": true
+  "d1": -0.46,
+  "d2": -0.8,
+  "crudeChange": -1.55,
+  "trend": "steady",
+  "dutyRise": false
  },
- "errors": [
-  "BP Yarnton: no E10 price found",
-  "Shell Yarnton: no E10 price found",
-  "Sainsbury's Kidlington: no E10 price found",
-  "BP Woodstock Rd: no E10 price found",
-  "Welcome Break Peartree: no E10 price found",
-  "UK average: not found on page",
-  "Brent: no source answered, kept last values"
- ]
+ "errors": []
 }
